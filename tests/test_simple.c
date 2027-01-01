@@ -937,6 +937,235 @@ static int test_sftp_statvfs_partial_write(void)
     return err > 0;
 }
 
+/* queue a reply packet for request id 1 on the SFTP packet list */
+static int sftp_queue_reply(LIBSSH2_SFTP *sftp,
+                            const unsigned char *reply, size_t reply_len)
+{
+    LIBSSH2_SESSION *session = sftp->channel->session;
+    struct sftp_packet *packet;
+
+    packet = SSH2_CALLOC(session, sizeof(*packet));
+    if(!packet)
+        return 1;
+    packet->data = SSH2_ALLOC(session, reply_len);
+    if(!packet->data) {
+        SSH2_FREE(session, packet);
+        return 1;
+    }
+    memcpy(packet->data, reply, reply_len);
+    packet->data_len = reply_len;
+    packet->request_id = 1;
+    ssh2_list_add(&sftp->packets, &packet->node);
+
+    return 0;
+}
+
+/* the SFTP request whose reply is answered too short */
+enum sftp_short_op {
+    SFTP_SHORT_READDIR,
+    SFTP_SHORT_FSYNC,
+    SFTP_SHORT_FSTAT,
+    SFTP_SHORT_UNLINK,
+    SFTP_SHORT_RENAME,
+    SFTP_SHORT_POSIX_RENAME,
+    SFTP_SHORT_FSTATVFS,
+    SFTP_SHORT_STATVFS,
+    SFTP_SHORT_MKDIR,
+    SFTP_SHORT_RMDIR,
+    SFTP_SHORT_STAT,
+    SFTP_SHORT_SYMLINK,
+    SFTP_SHORT_COUNT
+};
+
+static const char *const sftp_short_names[SFTP_SHORT_COUNT] = {
+    "readdir", "fsync", "fstat", "unlink", "rename", "posix_rename",
+    "fstatvfs", "statvfs", "mkdir", "rmdir", "stat", "symlink"
+};
+
+static ssh2_NB_states *sftp_short_state(LIBSSH2_SFTP *sftp, int op,
+                                        uint32_t **request_id)
+{
+    switch(op) {
+    case SFTP_SHORT_READDIR:
+        *request_id = &sftp->readdir_request_id;
+        return &sftp->readdir_state;
+    case SFTP_SHORT_FSYNC:
+        *request_id = &sftp->fsync_request_id;
+        return &sftp->fsync_state;
+    case SFTP_SHORT_FSTAT:
+        *request_id = &sftp->fstat_request_id;
+        return &sftp->fstat_state;
+    case SFTP_SHORT_UNLINK:
+        *request_id = &sftp->unlink_request_id;
+        return &sftp->unlink_state;
+    case SFTP_SHORT_RENAME:
+        *request_id = &sftp->rename_request_id;
+        return &sftp->rename_state;
+    case SFTP_SHORT_POSIX_RENAME:
+        *request_id = &sftp->posix_rename_request_id;
+        return &sftp->posix_rename_state;
+    case SFTP_SHORT_FSTATVFS:
+        *request_id = &sftp->fstatvfs_request_id;
+        return &sftp->fstatvfs_state;
+    case SFTP_SHORT_STATVFS:
+        *request_id = &sftp->statvfs_request_id;
+        return &sftp->statvfs_state;
+    case SFTP_SHORT_MKDIR:
+        *request_id = &sftp->mkdir_request_id;
+        return &sftp->mkdir_state;
+    case SFTP_SHORT_RMDIR:
+        *request_id = &sftp->rmdir_request_id;
+        return &sftp->rmdir_state;
+    case SFTP_SHORT_STAT:
+        *request_id = &sftp->stat_request_id;
+        return &sftp->stat_state;
+    default:
+        *request_id = &sftp->symlink_request_id;
+        return &sftp->symlink_state;
+    }
+}
+
+static int sftp_short_call(LIBSSH2_SFTP *sftp, LIBSSH2_SFTP_HANDLE *handle,
+                           int op)
+{
+    LIBSSH2_SFTP_ATTRIBUTES attrs;
+    LIBSSH2_SFTP_STATVFS st;
+    char buf[64];
+
+    memset(&attrs, 0, sizeof(attrs));
+
+    switch(op) {
+    case SFTP_SHORT_READDIR:
+        return (int)libssh2_sftp_readdir(handle, buf, sizeof(buf), &attrs);
+    case SFTP_SHORT_FSYNC:
+        return libssh2_sftp_fsync(handle);
+    case SFTP_SHORT_FSTAT:
+        return libssh2_sftp_fstat(handle, &attrs);
+    case SFTP_SHORT_UNLINK:
+        return libssh2_sftp_unlink(sftp, "/tmp/x");
+    case SFTP_SHORT_RENAME:
+        return libssh2_sftp_rename(sftp, "/tmp/x", "/tmp/y");
+    case SFTP_SHORT_POSIX_RENAME:
+        return libssh2_sftp_posix_rename(sftp, "/tmp/x", "/tmp/y");
+    case SFTP_SHORT_FSTATVFS:
+        return libssh2_sftp_fstatvfs(handle, &st);
+    case SFTP_SHORT_STATVFS:
+        return libssh2_sftp_statvfs(sftp, "/tmp/x", 6, &st);
+    case SFTP_SHORT_MKDIR:
+        return libssh2_sftp_mkdir(sftp, "/tmp/x", 0755);
+    case SFTP_SHORT_RMDIR:
+        return libssh2_sftp_rmdir(sftp, "/tmp/x");
+    case SFTP_SHORT_STAT:
+        return libssh2_sftp_stat(sftp, "/tmp/x", &attrs);
+    default:
+        return libssh2_sftp_readlink(sftp, "/tmp/x", buf, sizeof(buf));
+    }
+}
+
+static int test_sftp_short_reply_state(void)
+{
+    /* SSH_FXP_STATUS (101) to request id 1, cut before the status code */
+    static const unsigned char reply[] = { 101, 0, 0, 0, 1 };
+    LIBSSH2_SESSION *session;
+    LIBSSH2_CHANNEL *channel;
+    LIBSSH2_SFTP *sftp;
+    LIBSSH2_SFTP_HANDLE *handle;
+    unsigned char stream[256];
+    size_t stream_len;
+    int op;
+    int rc;
+    int err = 0;
+
+    session = libssh2_session_init();
+    if(!session)
+        return 1;
+
+    channel = SSH2_CALLOC(session, sizeof(*channel));
+    sftp = SSH2_CALLOC(session, sizeof(*sftp));
+    handle = SSH2_CALLOC(session, sizeof(*handle));
+    if(!channel || !sftp || !handle) {
+        if(channel)
+            SSH2_FREE(session, channel);
+        if(sftp)
+            SSH2_FREE(session, sftp);
+        if(handle)
+            SSH2_FREE(session, handle);
+        libssh2_session_free(session);
+        return 1;
+    }
+
+    sftp_wire_len = 0;
+    session->send_cb = test_sftp_wire_send;
+    session->recv_cb = test_sftp_wire_recv;
+    session->socket_state = SSH2_SOCKET_CONNECTED;
+    libssh2_session_set_blocking(session, 0);
+
+    channel->session = session;
+    channel->local.window_size = 1000;
+    channel->local.packet_size = 32768;
+    ssh2_list_add(&session->channels, &channel->node);
+    sftp->channel = channel;
+    sftp->version = 3;
+    sftp->posix_rename_version = 1;
+    ssh2_list_init(&sftp->packets);
+    handle->sftp = sftp;
+    handle->handle_len = 4;
+
+    for(op = 0; op < SFTP_SHORT_COUNT; op++) {
+        uint32_t *request_id;
+        ssh2_NB_states *state = sftp_short_state(sftp, op, &request_id);
+
+        if(sftp_queue_reply(sftp, reply, sizeof(reply))) {
+            err++;
+            break;
+        }
+
+        /* request id 1 is sent, the server answers with 5 bytes */
+        *state = ssh2_NB_state_sent;
+        *request_id = 1;
+
+        rc = sftp_short_call(sftp, handle, op);
+        if(rc != LIBSSH2_ERROR_SFTP_PROTOCOL) {
+            fprintf(stderr, "sftp %s short reply: rc=%d (want %d)\n",
+                    sftp_short_names[op], rc, LIBSSH2_ERROR_SFTP_PROTOCOL);
+            err++;
+        }
+        if(*state != ssh2_NB_state_idle) {
+            fprintf(stderr, "sftp %s short reply: state left at %d\n",
+                    sftp_short_names[op], (int)*state);
+            *state = ssh2_NB_state_idle;
+            err++;
+        }
+    }
+
+    /* the next call on the same SFTP session must send a new request */
+    sftp->unlink_state = ssh2_NB_state_sent;
+    sftp->unlink_request_id = 1;
+    if(sftp_queue_reply(sftp, reply, sizeof(reply)))
+        err++;
+    else if(libssh2_sftp_unlink(sftp, "/tmp/x") ==
+            LIBSSH2_ERROR_SFTP_PROTOCOL) {
+        sftp_wire_len = 0;
+        rc = libssh2_sftp_unlink(sftp, "/tmp/y");
+        stream_len = sftp_wire_channel_data(stream, sizeof(stream));
+        if(rc != LIBSSH2_ERROR_EAGAIN || stream_len < 5 ||
+           stream[4] != 13 /* SSH_FXP_REMOVE */) {
+            fprintf(stderr, "sftp unlink after short reply: rc=%d, "
+                    "sent %lu bytes (want a new FXP_REMOVE)\n",
+                    rc, (unsigned long)stream_len);
+            err++;
+        }
+    }
+
+    session->socket_state = SSH2_SOCKET_DISCONNECTED;
+    libssh2_sftp_shutdown(sftp);
+    SSH2_FREE(session, handle);
+    SSH2_FREE(session, sftp);
+    libssh2_session_free(session);
+
+    return err > 0;
+}
+
 static const unsigned char *transport_feed;
 static size_t transport_feed_len;
 
@@ -1021,6 +1250,7 @@ int main(int argc, char *argv[])
     rc |= test_ssh2_pem_decode_indefinite();
     rc |= test_sftp_mkdir_resume_fail_cleanup();
     rc |= test_sftp_statvfs_partial_write();
+    rc |= test_sftp_short_reply_state();
 #if LIBSSH2_RSA_SHA2
     rc |= test_userauth_sign_algs_fail_cleanup(session);
 #endif

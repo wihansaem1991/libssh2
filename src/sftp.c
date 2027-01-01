@@ -1953,6 +1953,7 @@ end:
     else if(retcode == LIBSSH2_ERROR_BUFFER_TOO_SMALL) {
         if(data_len > 0)
             SSH2_FREE(session, data);
+        sftp->readdir_state = ssh2_NB_state_idle;
         return ssh2_err(session, LIBSSH2_ERROR_SFTP_PROTOCOL,
                         "Status message too short");
     }
@@ -2346,6 +2347,7 @@ static int sftp_fsync(LIBSSH2_SFTP_HANDLE *handle)
     else if(rc == LIBSSH2_ERROR_BUFFER_TOO_SMALL) {
         if(data_len > 0)
             SSH2_FREE(session, data);
+        sftp->fsync_state = ssh2_NB_state_idle;
         return ssh2_err(session, LIBSSH2_ERROR_SFTP_PROTOCOL,
                         "SFTP fsync packet too short");
     }
@@ -2445,6 +2447,7 @@ static int sftp_fstat(LIBSSH2_SFTP_HANDLE *handle,
     else if(rc == LIBSSH2_ERROR_BUFFER_TOO_SMALL) {
         if(data_len > 0)
             SSH2_FREE(session, data);
+        sftp->fstat_state = ssh2_NB_state_idle;
         return ssh2_err(session, LIBSSH2_ERROR_SFTP_PROTOCOL,
                         "SFTP fstat packet too short");
     }
@@ -2751,6 +2754,7 @@ static int sftp_unlink(LIBSSH2_SFTP *sftp,
     else if(rc == LIBSSH2_ERROR_BUFFER_TOO_SMALL) {
         if(data_len > 0)
             SSH2_FREE(session, data);
+        sftp->unlink_state = ssh2_NB_state_idle;
         return ssh2_err(session, LIBSSH2_ERROR_SFTP_PROTOCOL,
                         "SFTP unlink packet too short");
     }
@@ -2867,6 +2871,7 @@ static int sftp_rename(LIBSSH2_SFTP *sftp,
     else if(rc == LIBSSH2_ERROR_BUFFER_TOO_SMALL) {
         if(data_len > 0)
             SSH2_FREE(session, data);
+        sftp->rename_state = ssh2_NB_state_idle;
         return ssh2_err(session, LIBSSH2_ERROR_SFTP_PROTOCOL,
                         "SFTP rename packet too short");
     }
@@ -3018,6 +3023,7 @@ static int sftp_posix_rename(LIBSSH2_SFTP *sftp, const char *source_filename,
     else if(rc == LIBSSH2_ERROR_BUFFER_TOO_SMALL) {
         if(data_len > 0)
             SSH2_FREE(session, data);
+        sftp->posix_rename_state = ssh2_NB_state_idle;
         return ssh2_err(session, LIBSSH2_ERROR_SFTP_PROTOCOL,
                         "SFTP posix_rename packet too short");
     }
@@ -3143,6 +3149,7 @@ static int sftp_fstatvfs(LIBSSH2_SFTP_HANDLE *handle, LIBSSH2_SFTP_STATVFS *st)
     else if(rc == LIBSSH2_ERROR_BUFFER_TOO_SMALL) {
         if(data_len > 0)
             SSH2_FREE(session, data);
+        sftp->fstatvfs_state = ssh2_NB_state_idle;
         return ssh2_err(session, LIBSSH2_ERROR_SFTP_PROTOCOL,
                         "SFTP fstatvfs packet too short");
     }
@@ -3290,6 +3297,7 @@ static int sftp_statvfs(LIBSSH2_SFTP *sftp,
     else if(rc == LIBSSH2_ERROR_BUFFER_TOO_SMALL) {
         if(data_len > 0)
             SSH2_FREE(session, data);
+        sftp->statvfs_state = ssh2_NB_state_idle;
         return ssh2_err(session, LIBSSH2_ERROR_SFTP_PROTOCOL,
                         "SFTP statvfs packet too short");
     }
@@ -3434,6 +3442,7 @@ static int sftp_mkdir(LIBSSH2_SFTP *sftp,
     else if(rc == LIBSSH2_ERROR_BUFFER_TOO_SMALL) {
         if(data_len > 0)
             SSH2_FREE(session, data);
+        sftp->mkdir_state = ssh2_NB_state_idle;
         return ssh2_err(session, LIBSSH2_ERROR_SFTP_PROTOCOL,
                         "SFTP mkdir packet too short");
     }
@@ -3534,6 +3543,7 @@ static int sftp_rmdir(LIBSSH2_SFTP *sftp, const char *path,
     else if(rc == LIBSSH2_ERROR_BUFFER_TOO_SMALL) {
         if(data_len > 0)
             SSH2_FREE(session, data);
+        sftp->rmdir_state = ssh2_NB_state_idle;
         return ssh2_err(session, LIBSSH2_ERROR_SFTP_PROTOCOL,
                         "SFTP rmdir packet too short");
     }
@@ -3655,6 +3665,7 @@ static int sftp_stat(LIBSSH2_SFTP *sftp,
     else if(rc == LIBSSH2_ERROR_BUFFER_TOO_SMALL) {
         if(data_len > 0)
             SSH2_FREE(session, data);
+        sftp->stat_state = ssh2_NB_state_idle;
         return ssh2_err(session, LIBSSH2_ERROR_SFTP_PROTOCOL,
                         "SFTP stat packet too short");
     }
@@ -3816,6 +3827,7 @@ static int sftp_symlink(LIBSSH2_SFTP *sftp,
     else if(retcode == LIBSSH2_ERROR_BUFFER_TOO_SMALL) {
         if(data_len > 0)
             SSH2_FREE(session, data);
+        sftp->symlink_state = ssh2_NB_state_idle;
         return ssh2_err(session, LIBSSH2_ERROR_SFTP_PROTOCOL,
                         "SFTP symlink packet too short");
     }
